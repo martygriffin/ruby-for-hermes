@@ -29,6 +29,13 @@ practice mode, never forward to live.
 in `allowed_hosts` (including the 100.64.0.0/10 range). DNS names other than `localhost` and public addresses are
 refused at configuration time. There is no cloud fallback.
 
+This is the default and it is what every install gets. It can be changed only by the operator, explicitly, with
+`"allow_public_hosts": true` in `router.json`: then a DNS name or a public address is admitted over **https only**,
+`api_key_env` (a `HERMES_PROVIDER_…_API_KEY` name, never a value) must be set, and `readiness` must be `"models"` or
+`"none"` (a public endpoint has no local model-status API). Ruby then sends your prompts and the model's answers to
+that host, and every run record carries `endpoint_policy: "public"` instead of `"local"` so it can be audited. With the
+key absent — the default — nothing above applies and no code path can reach a public or DNS host.
+
 **The model cannot act.** Ruby's scheduled jobs run without an agent and with no toolsets. The model returns JSON
 that Ruby's own code checks against a schema. The `ruby_feedback` plugin only observes: it records reactions and
 replies as labels and adds Ruby's open offers as attributed data to Ruby's own chat turns. Ruby Controls registers no

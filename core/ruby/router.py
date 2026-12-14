@@ -63,6 +63,10 @@ OUTCOMES = ("ok", "busy_timeout", "offline", "timeout", "http_error", "invalid_o
 MAX_TEMPERATURE = 0.5
 MAX_TOKENS_CEILING = 4096
 MAX_RESPONSE_BYTES = 2_000_000
+# How an endpoint announces that it is ready. "router" is llama.cpp router mode (the pre-existing, default behaviour);
+# "models" and "none" exist so a plain OpenAI-compatible server — no per-model status, no /slots, or no /models route
+# at all — can reach ``ready`` instead of reading ``offline`` forever.
+READINESS = ("router", "models", "none")
 # S14.3: an offline poll (connect error, RemoteDisconnected, non-200 /models) is transient: re-poll with this bounded
 # backoff (capped by ``poll_interval_s`` and the time left) until the caller's deadline or offline grace runs out.
 OFFLINE_BACKOFF_S = (2.0, 4.0, 8.0)
@@ -88,7 +92,15 @@ DEFAULTS = {
     "allow_load_when_idle": True,
     "models_path": "/models",
     "slots_path": "/slots",
+    # Which readiness probe this endpoint answers: "router" = llama.cpp router (GET models_path with a per-model
+    # status, then slots_path) — the pre-existing behaviour; "models" = an OpenAI-compatible server that lists models
+    # but has no per-model status and no /slots (LM Studio, plain llama-server, ollama, a provider); "none" = no probe
+    # at all, the endpoint is assumed ready and only a transport error says otherwise.
+    "readiness": "router",
     "gpu_lease_path": None,
+    # R8: admit a DNS host or a public address as a model endpoint. Off by default, and it rewrites the "no cloud
+    # model" promise in SECURITY.md when an operator turns it on: https only, and api_key_env is required.
+    "allow_public_hosts": False,
     # R7 (all optional; absent = the pre-R7 single endpoint)
     "api_key_env": None,            # NAME of a profile .env variable sent as ``Authorization: Bearer``; never a value
     "context_limit_tokens": None,   # per-request context of this endpoint; None = not checked
@@ -101,7 +113,7 @@ MAX_FALLBACKS = 4
 FALLBACK_REQUIRED = ("label", "base_url", "model")
 FALLBACK_OPTIONAL = ("aliases", "connect_timeout_s", "total_timeout_s", "poll_interval_s", "api_key_env",
                      "context_limit_tokens", "allow_load_when_idle", "shares_primary_gpu", "models_path",
-                     "slots_path", "_comment")
+                     "slots_path", "readiness", "_comment")
 _LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 # Only a Hermes provider key name may be named (never e.g. a bot token): HERMES_PROVIDER_<...>_API_KEY
 _ENV_NAME_RE = re.compile(r"^HERMES_PROVIDER_[A-Z0-9_]{1,100}_API_KEY$")
@@ -138,6 +150,7 @@ class RouterResult:
     sampler: dict = field(default_factory=dict)
     endpoint: str | None = None    # R7: label of the chain entry that answered / is ready (None = none, or no chain)
     attempts: list = field(default_factory=list)  # R7: [{endpoint, outcome, error}] in chain order (content-free)
+    endpoint_policy: str = "local"  # R8: "local" | "public" — the policy that admitted the endpoint this result came from
 
     def record(self) -> dict:
         """Content-free run record (never includes the parsed data)."""
@@ -169,14 +182,9 @@ def _tunnels_public(ip) -> bool:
     return ip.version == 6 and (ip.sixtofour is not None or ip.teredo is not None)
 
 
-def check_url(url: str, allowed_hosts: list[str] | None = None) -> None:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https"):
-        raise ConfigError(f"router url scheme must be http(s): {parts.scheme!r}")
-    if parts.username or parts.password:
-        raise ConfigError("router url must not carry credentials")
-    if not parts.hostname:
-        raise ConfigError("router url has no host")
+def _check_allowed_hosts(allowed_hosts: list[str] | None) -> None:
+    """Every ``allowed_hosts`` entry is an IP literal in a private range: the allow-list grants private addresses
+    only, whatever ``allow_public_hosts`` says (a public host is admitted by that key, not by this list)."""
     for a in allowed_hosts or []:
         try:
             ip = ipaddress.ip_address(str(a).strip("[]"))
@@ -185,8 +193,39 @@ def check_url(url: str, allowed_hosts: list[str] | None = None) -> None:
         if not (ip.is_loopback or ip.is_private or any(ip in n for n in EXTRA_PRIVATE_NETS)) or ip.is_global \
                 or _tunnels_public(ip):
             raise ConfigError(f"allowed_hosts must be private addresses: {a!r}")
+
+
+def check_url(url: str, allowed_hosts: list[str] | None = None, *, allow_public: bool = False) -> None:
+    """Refuse anything but loopback and allow-listed private addresses — unless ``allow_public`` (the
+    ``allow_public_hosts`` opt-in) admits a DNS name or a public address over https. The allow-list itself is always
+    validated the same way, so turning the opt-in on never loosens it."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise ConfigError(f"router url scheme must be http(s): {parts.scheme!r}")
+    if parts.username or parts.password:
+        raise ConfigError("router url must not carry credentials")
+    if not parts.hostname:
+        raise ConfigError("router url has no host")
+    _check_allowed_hosts(allowed_hosts)
     if not _host_ok(parts.hostname, list(allowed_hosts or [])):
-        raise ConfigError(f"router host {parts.hostname!r} is not loopback or an allow-listed private address")
+        if not allow_public:
+            raise ConfigError(f"router host {parts.hostname!r} is not loopback or an allow-listed private address")
+        if parts.scheme != "https":
+            raise ConfigError(f"allow_public_hosts needs https for {parts.hostname!r}: an API key and your prompts "
+                              "must not travel in clear text")
+
+
+def endpoint_policy(cfg: dict) -> str:
+    """``"public"`` when only ``allow_public_hosts`` admitted this endpoint's host, else ``"local"``.
+
+    Recorded on every :class:`RouterResult` (``endpoint_policy``) so a run can be audited for where its text could have
+    gone: a loopback or allow-listed private endpoint is ``local``; a DNS host or public address admitted by the opt-in
+    is ``public``, and its prompts leave the machine.
+    """
+    if not cfg.get("allow_public_hosts"):
+        return "local"
+    host = urlsplit(str(cfg.get("base_url") or "")).hostname or ""
+    return "local" if _host_ok(host, list(cfg.get("allowed_hosts") or [])) else "public"
 
 
 def _num(cfg: dict, key: str, lo: float, hi: float) -> None:
@@ -210,8 +249,10 @@ def parse_config(doc) -> dict:
         raise ConfigError("aliases must be a list of strings")
     if not isinstance(cfg["allowed_hosts"], list):
         raise ConfigError("allowed_hosts must be a list")
+    if not isinstance(cfg["allow_public_hosts"], bool):
+        raise ConfigError("allow_public_hosts must be a boolean")
     cfg["base_url"] = str(cfg["base_url"]).rstrip("/")
-    check_url(cfg["base_url"], cfg["allowed_hosts"])
+    check_url(cfg["base_url"], cfg["allowed_hosts"], allow_public=cfg["allow_public_hosts"])
     _num(cfg, "temperature", 0.0, MAX_TEMPERATURE)
     _num(cfg, "top_p", 0.05, 1.0)
     _num(cfg, "top_k", 1, 200)
@@ -225,9 +266,18 @@ def parse_config(doc) -> dict:
     for key in ("models_path", "slots_path"):
         if not isinstance(cfg[key], str) or not cfg[key].startswith("/"):
             raise ConfigError(f"{key} must be an absolute path")
+    if cfg["readiness"] not in READINESS:
+        raise ConfigError(f"readiness must be one of {READINESS}: {cfg['readiness']!r}")
     if cfg["api_key_env"] is not None and (not isinstance(cfg["api_key_env"], str)
                                            or not _ENV_NAME_RE.fullmatch(cfg["api_key_env"])):
         raise ConfigError("api_key_env must be a provider key NAME (HERMES_PROVIDER_..._API_KEY) or null")
+    if cfg["allow_public_hosts"] and endpoint_policy(cfg) == "public":
+        # The opt-in admits the host; these two keep it from becoming an unauthenticated or unverifiable endpoint.
+        if not cfg["api_key_env"]:
+            raise ConfigError("a public model host needs api_key_env (an unauthenticated public endpoint is refused)")
+        if cfg["readiness"] == "router":
+            raise ConfigError('a public model host cannot use readiness "router" (it has no local /models status '
+                              'API): use "models" or "none"')
     if cfg["context_limit_tokens"] is not None:
         v = cfg["context_limit_tokens"]
         if isinstance(v, bool) or not isinstance(v, int) or not 1024 <= v <= 2_097_152:
@@ -538,6 +588,7 @@ class Router:
         self.health_key = (self.cfg["base_url"], self.cfg["model"])
         self._bearer, self.key_problem = _resolve_key(env_file, self.cfg["api_key_env"])
         self.key_missing = self.key_problem is not None
+        self.endpoint_policy = endpoint_policy(self.cfg)   # R8: "local" | "public" (recorded on every result)
         self.health = health if health is not None else (_PROCESS_HEALTH if clock is time.monotonic
                                                          else HealthMemory())
         self.chain: list[tuple[str, "Router"]] = []
@@ -560,6 +611,11 @@ class Router:
         return {"temperature": c["temperature"], "top_p": c["top_p"], "top_k": c["top_k"],
                 "max_tokens": c["max_tokens"], "enable_thinking": c["enable_thinking"]}
 
+    def _result(self, outcome: str, **kw) -> RouterResult:
+        """Every result names the policy that admitted its endpoint (see :func:`endpoint_policy`), so a run record
+        says whether the text that produced it could have left the machine."""
+        return RouterResult(outcome, endpoint_policy=self.endpoint_policy, **kw)
+
     def _send(self, method: str, url: str, body, connect_timeout: float, total_timeout: float):
         if self._bearer is None:   # no key named: the pre-R7 call, byte for byte
             return self.transport(method, url, body, connect_timeout, total_timeout)
@@ -572,11 +628,32 @@ class Router:
                           min(self.cfg["connect_timeout_s"] * 2, self.cfg["total_timeout_s"]))
 
     def status(self) -> dict:
-        """One poll. ``state``: ready | busy | gpu_lease | other_model | loading | idle | missing | offline."""
+        """One poll. ``state``: ready | busy | gpu_lease | other_model | loading | idle | missing | offline.
+
+        ``readiness`` picks the probe, because not every OpenAI-compatible server answers ``GET models_path`` the way
+        llama.cpp's router does:
+
+        * ``"router"`` (default, unchanged): ``GET models_path`` must answer 200 with ``{"data": [{"id", "status"}]}``;
+          a per-model status decides loaded / loading / unloaded, ``slots_path`` says whether our model is busy.
+        * ``"models"``: the same list without a per-model status and without ``/slots`` — the configured model being
+          advertised is enough to be ``ready``; a readable list that does not name it is ``missing``; a list the server
+          does not answer at all (404, an error page, a provider's own error) cannot be verified, so the endpoint is
+          treated as ``ready`` rather than ``offline`` forever.
+        * ``"none"``: no probe at all. The endpoint is assumed ``ready``; a transport error on the request itself is
+          the only offline signal. This is the one mode that can never report ``busy`` (or ``busy_timeout``), and it
+          ignores the local GPU lease, since an endpoint with no status API is not a shared local GPU server.
+        """
+        readiness = self.cfg["readiness"]
+        if readiness == "none":
+            return {"state": "ready"}
         try:
             code, doc = self._get(self.cfg["models_path"])
         except OSError:
             return {"state": "offline", "error": "connect"}
+        if readiness == "models":
+            if self.gpu_lease():
+                return {"state": "gpu_lease"}
+            return self._status_models(code, doc)
         if code != 200 or not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
             return {"state": "offline", "error": f"models_http_{code}"}
         entries = [e for e in doc["data"] if isinstance(e, dict) and isinstance(e.get("id"), str)]
@@ -605,6 +682,20 @@ class Router:
         if others_active:
             return {"state": "other_model"}
         return {"state": "ready"} if self.cfg["allow_load_when_idle"] else {"state": "idle"}
+
+    def _status_models(self, code, doc) -> dict:
+        """``readiness: "models"`` — an OpenAI-compatible server's model list, without llama.cpp router semantics.
+
+        Advertised is loaded, and the request decides the rest (the server queues or refuses it); a list that names
+        another model and not ours is ``missing``; a list we cannot read at all is not evidence that the server is
+        down, so it is not reported as ``offline``.
+        """
+        if code != 200 or not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
+            return {"state": "ready"}
+        entries = [e for e in doc["data"] if isinstance(e, dict) and isinstance(e.get("id"), str)]
+        if not any(e["id"] in self.names for e in entries):
+            return {"state": "missing"} if entries else {"state": "ready"}
+        return {"state": "ready"}
 
     def _slots_busy(self, mine: list[dict]) -> bool:
         try:
@@ -638,7 +729,7 @@ class Router:
         still returned on the first poll that shows it. R7 ``busy_cap_s`` (a fallback entry only): a busy / leased /
         other-model / loading / idle wait ends as ``busy_timeout`` after this long, so the chain can move on."""
         if self.key_missing:   # R7: a named key the profile .env does not set -> never sent unauthenticated
-            return RouterResult("error", error=self.key_problem)
+            return self._result("error", error=self.key_problem)
         start = self.clock()
         end = start + max(0.0, float(deadline_s))
         grace = None if offline_grace_s is None else max(0.0, float(offline_grace_s))
@@ -662,7 +753,7 @@ class Router:
                 if grace is not None:
                     left = min(left, grace - (now - offline_since))
                 if left <= 0:
-                    return RouterResult("offline", error=last_error, wait_ms=waited, polls=polls, wait_reason=reason,
+                    return self._result("offline", error=last_error, wait_ms=waited, polls=polls, wait_reason=reason,
                                         offline_retries=offline_retries, last_error=last_error)
                 step = OFFLINE_BACKOFF_S[offline_retries] if offline_retries < len(OFFLINE_BACKOFF_S) \
                     else OFFLINE_BACKOFF_MAX_S
@@ -671,10 +762,10 @@ class Router:
                 continue
             offline_since = None
             if state == "ready":
-                return RouterResult("ok", wait_ms=waited, polls=polls, wait_reason=reason,
+                return self._result("ok", wait_ms=waited, polls=polls, wait_reason=reason,
                                     offline_retries=offline_retries, last_error=last_error)
             if state == "missing":
-                return RouterResult("model_missing", error="model_not_advertised", wait_ms=waited, polls=polls,
+                return self._result("model_missing", error="model_not_advertised", wait_ms=waited, polls=polls,
                                     offline_retries=offline_retries, last_error=last_error)
             reason = {"busy": "slots_busy"}.get(state, state)
             remaining = end - self.clock()
@@ -682,7 +773,7 @@ class Router:
                 busy_since = now if busy_since is None else busy_since
                 remaining = min(remaining, busy_cap_s - (now - busy_since))
             if remaining <= 0:
-                return RouterResult("busy_timeout", error=reason, wait_ms=waited, polls=polls, wait_reason=reason,
+                return self._result("busy_timeout", error=reason, wait_ms=waited, polls=polls, wait_reason=reason,
                                     offline_retries=offline_retries, last_error=last_error)
             self.sleep(min(self.cfg["poll_interval_s"], remaining))
 
@@ -704,7 +795,7 @@ class Router:
                 return res
             return self._complete(messages, schema, schema_name, deadline_s, offline_grace_s, retries)
         except Exception as exc:  # noqa: BLE001 — never raise into the tick
-            return RouterResult("error", error=type(exc).__name__, sampler=self.sampler)
+            return self._result("error", error=type(exc).__name__, sampler=self.sampler)
 
     def _run_chain(self, end: float, offline_grace_s, need, call, *, request: bool) -> RouterResult:
         """R7: try the chain in order within one deadline (``end``). ``need`` = estimated prompt + max_tokens (None for
@@ -779,7 +870,7 @@ class Router:
             self.sleep(min(OFFLINE_BACKOFF_MAX_S, self.cfg["poll_interval_s"], end - self.clock()))
         listed = [attempts[label] for label, _ in self.chain if label in attempts]
         if final is None:   # every entry skipped (all remembered unreachable / no key / too small)
-            res = RouterResult("offline", error="no_usable_endpoint",
+            res = self._result("offline", error="no_usable_endpoint",
                                sampler={**self.sampler, "attempts": [dict(a) for a in listed]})
             res.attempts = listed
             return res

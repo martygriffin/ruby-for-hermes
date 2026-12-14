@@ -1,5 +1,5 @@
 name: ruby_feedback
-version: 0.18.2
+version: 0.19.0
 author: Ruby for Hermes contributors
 license: MIT
 description: "Ruby (ruby profile only): records Telegram reactions on Ruby's offers and shadow-digest messages as feedback labels, replies to Ruby's questions as the user's answers, and a \"too much\" reply to a live text as not useful (observers: never reply, skip, rewrite or start a turn), and injects Ruby's open offers as attributed data into Ruby's own chat turns."

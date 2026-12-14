@@ -16,6 +16,9 @@ Release: [v0.1.0-beta.2](https://github.com/AtlasOmnia/ruby-for-hermes/releases/
 - [Host requirements](#where-can-i-run-ruby) · [Connect Telegram or iMessage](#connect-your-phone)
 - Tested: the offline, synthetic test suites and the practice-mode commands in [docs/QUICKSTART.md](docs/QUICKSTART.md),
   run against a disposable Hermes home. Real accounts, real models and real messaging were not part of those runs.
+- Model endpoint: loopback, or a private IP you allow-list, only. `"allow_public_hosts": true` in `router.json` is
+  the one way to use a DNS or public host (https, an API key name, and a non-router `readiness`); it is off by
+  default and `SECURITY.md` describes exactly what it changes.
 - Time zone: Ruby's schedule clock is fixed to `America/New_York`, regardless of the host time zone. Hours, bands and
   job schedules are evaluated in that zone, and a different zone in the settings is refused.
 
