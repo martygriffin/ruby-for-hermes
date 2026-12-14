@@ -3,6 +3,16 @@
 All notable changes to Ruby for Hermes are listed here. Releases cover both components in this repository; each
 component also keeps its own version.
 
+## Unreleased
+
+- **Configurable runtime clock** (`core/ruby/clock.py`, runtime version 0.19.0). The zone every hour, band, quiet
+  window and job schedule is evaluated in is now resolved from `RUBY_TZ`, then `<ruby data dir>/clock.json`
+  (`{"timezone": "…"}`), then the unchanged default `America/New_York`; `rubyctl.py status` prints the resolved zone
+  and its source. An unknown zone or an unreadable `clock.json` is refused with `invalid:clock_timezone` instead of
+  guessed. Only the zone moves: every band, slot and quiet literal is a wall-clock value and stays as it was, so an
+  install that sets nothing behaves exactly as before, and a saved `hours` block written for another zone is still
+  refused.
+
 ## v0.1.0-beta.2
 
 - Native Windows practice preview: file locking, setup and recovery, Controls backend, and a synthetic Telegram and briefing test.

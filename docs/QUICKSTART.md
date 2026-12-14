@@ -120,11 +120,25 @@ To see what a prepared morning brief looks like without connecting anything, run
    profile's cron store and enables `ruby_feedback` for that profile only. The root cron store and root plugins
    directory are never touched. A second install is refused; use `upgrade` for a newer checkout.
 
-3. Configure what Ruby may read. Each file lives in `~/.hermes/profiles/ruby/workspace/`; start from the examples in
+3. Set the time zone (optional; the default is `America/New_York`). Ruby evaluates every hour, band, quiet
+   window and job schedule on one runtime clock. It resolves that clock in this order:
+
+   1. `RUBY_TZ` — an IANA zone name in the environment of the process that runs Ruby's jobs
+      (`RUBY_TZ=America/Los_Angeles`);
+   2. `~/.hermes/profiles/ruby/workspace/clock.json` — `{"timezone": "America/Los_Angeles"}`;
+   3. `America/New_York`.
+
+   `"$HERMES_PY" core/rubyctl.py status` prints the resolved zone and where it came from
+   (`clock America/Los_Angeles (from /…/workspace/clock.json)`). An unknown zone, or a `clock.json` that cannot be
+   read, is refused (`invalid:clock_timezone`) rather than guessed. Only the zone moves: the bands, slots and quiet
+   hours are wall-clock values, so they stay where they are (`08:00` is still the morning brief). A saved
+   `hours` block written for a different zone is refused, so re-save it in Ruby Controls after changing the clock.
+
+4. Configure what Ruby may read. Each file lives in `~/.hermes/profiles/ruby/workspace/`; start from the examples in
    `core/config/` (`collectors.example.json`, `router.example.json`, `judge.example.json`, ...). A missing file means
    that part is off. The model router must be on loopback or an allow-listed private IP address.
 
-4. Let the jobs run, still in practice mode. Job ids are printed by `rubyctl.py status`:
+5. Let the jobs run, still in practice mode. Job ids are printed by `rubyctl.py status`:
 
    ```
    HERMES_HOME=~/.hermes/profiles/ruby hermes cron resume <job id>

@@ -1,4 +1,5 @@
-"""Proactivity bands (spec §10) in America/New_York.
+"""Proactivity bands (spec §10) on Ruby's runtime clock (``ruby.clock``; America/New_York unless ``RUBY_TZ`` or
+``<data dir>/clock.json`` says otherwise).
 
 Bands are defined on the local wall clock. No band spans the 02:00 DST change (all bands lie
 between 08:00 and 23:00), so wall-clock slot math inside a band is unambiguous.
@@ -16,11 +17,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo
+from . import clock as _clock
 from . import hours as _h
 
-TZ_NAME = _h.LEGACY_TZ
-TZ = ZoneInfo(TZ_NAME)
+TZ_NAME = _clock.RUNTIME_TZ          # Ruby's resolved runtime clock (``ruby.clock``), not a second literal
+TZ = _clock.ZONE
 CRON_SCHEDULE = _h.CRON_TICK_V4             # v4 full-day grid; the hours gate decides (was _h.CRON_TICK_LEGACY)
 
 WEEKDAYS = frozenset(range(0, 5))  # Mon-Fri (datetime.weekday)

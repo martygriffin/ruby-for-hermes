@@ -61,6 +61,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
+from . import clock as _clock
 from .dayplan import calq
 from .dayplan.placer import Busy, PlacerConfig, next_free_slot
 from .hands import authority, protocol
@@ -227,7 +228,7 @@ def _make(kind, ref, lane, params, pre, sources, now) -> Option:
     fields = {"v": V, "kind": kind, "action_type": ACTIONS[kind], "ref": ref, "origin_lane": lane,
               "params_sha256": authority.params_sha256(params), "precondition": pre,
               "evidence_sources": list(sources), "taint": authority.taint_of(list(sources)),
-              "created_at": _iso(now), "expires_at": _iso(authority.plan_grant_expiry(now))}
+              "created_at": _iso(now), "expires_at": _iso(authority.plan_grant_expiry(now, tz=_clock.RUNTIME_TZ))}
     return Option(v=V, option_id=_option_id(fields), kind=kind, action_type=fields["action_type"], ref=ref,
                   origin_lane=lane, params_json=_canon(params), params_sha256=fields["params_sha256"],
                   precondition_json=_canon(pre), evidence_sources=tuple(sources), taint=fields["taint"],

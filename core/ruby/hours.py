@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
+
+from . import clock as _rclock     # ``_clock`` is taken: it is the HH:MM parser below
 
 # ---------------------------------------------------------------- part 1: legacy day shape (values unchanged)
-LEGACY_TZ = "America/New_York"
+LEGACY_TZ = _rclock.RUNTIME_TZ          # Ruby's resolved runtime clock (``ruby.clock``); never a second literal here
 CRON_TICK_LEGACY = "*/30 8-22 * * *"          # installed tick grid before v4 (fires 08:00-22:30)
 WEEKDAY_BAND = (time(8, 0), time(19, 0))
 EVENING_BAND = (time(19, 0), time(23, 0))
@@ -58,7 +60,7 @@ WEEKDAY_KEYS, WEEKEND_KEYS = DAYS[:5], DAYS[5:]
 STEP_MIN = 30                       # hours sit on the 30-minute tick grid
 MIN_OPEN_MIN = 30
 MAX_QUIET_EXTRA = 8
-RUNTIME_TZ = LEGACY_TZ              # Ruby's runtime clock; a different zone arrives in Phase 2 (refused for now)
+RUNTIME_TZ = LEGACY_TZ              # Ruby's runtime clock (``ruby.clock``: RUBY_TZ, then clock.json, then the default)
 CRON_TICK_V4 = "*/30 * * * *"       # P1.4: full-day grid, gated in code (early exit + send floor)
 CRON_HANDS_V4 = "* * * * *"
 CRON_DIGEST_V4 = "*/30 * * * *"
@@ -67,7 +69,6 @@ DEFAULT = {"timezone": RUNTIME_TZ,
            "days": {d: {"start": "08:00" if d in WEEKDAY_KEYS else "09:00", "end": "22:30"} for d in DAYS},
            "evening_from": "19:00", "quiet_extra": [], "busy_suppression": False}
 _HHMM = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
-_TZ_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]{0,30}(/[A-Za-z0-9_+\-]{1,30}){0,2}")
 
 
 class HoursError(ValueError):
@@ -96,17 +97,18 @@ def _clock(v, *, end: bool = False) -> int:
 
 
 def zone(name) -> ZoneInfo:
-    if not isinstance(name, str) or not (name == "UTC" or _TZ_RE.fullmatch(name)) or ".." in name:
-        raise HoursError("invalid:hours_timezone")
+    """A validated ``ZoneInfo``; ``invalid:hours_timezone`` for anything that is not a known IANA zone. The rule
+    itself lives in :func:`ruby.clock.zone` — one validator, two codes (``invalid:clock_timezone`` at the clock)."""
     try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return _rclock.zone(name)
+    except _rclock.ClockError:
         raise HoursError("invalid:hours_timezone") from None
 
 
 def validate(h, *, runtime_tz: str | None = RUNTIME_TZ) -> dict:
     """Strict ``hours`` block -> normalized copy, or :class:`HoursError`. ``runtime_tz=None`` (tests / DST matrix)
-    accepts any IANA zone; the runtime accepts only its own clock zone until Phase 2."""
+    accepts any IANA zone; the runtime accepts only its own resolved clock zone, so a settings file written under a
+    different zone is still refused and the owner has to re-save it here."""
     if not isinstance(h, dict) or set(h) != HOURS_KEYS:
         raise HoursError()
     zone(h["timezone"])

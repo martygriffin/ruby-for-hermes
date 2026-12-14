@@ -25,15 +25,11 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CORE = HERE.parent / "core"
 
-# Ruby's runtime clock is fixed to America/New_York in this beta (other zones are refused by ruby/hours.py).
-ET = ZoneInfo("America/New_York")
-BRIEF_AT = datetime(2026, 11, 23, 8, 0, tzinfo=ET)      # a Monday at the weekday brief slot (08:00)
-DIGEST_AT = datetime(2026, 11, 23, 21, 0, tzinfo=ET)    # evening, when the shadow digest would be composed
+MONDAY = (2026, 11, 23)                                 # a Monday
 FETCHED = "2026-11-23T13:00:00+00:00"
 MODEL = "demo/local-model"
 RHYTHM_SCHEMA = "ruby_rhythm"
@@ -144,8 +140,15 @@ def main() -> int:
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(core))
 
-    from ruby import digest, paths, rhythm, router, store, tick
+    from ruby import clock, digest, paths, rhythm, router, schedule, store, tick
     from ruby.collectors import base
+
+    # Ruby's runtime clock, resolved once (RUBY_TZ, then <data dir>/clock.json, then America/New_York). The demo runs
+    # the same wall-clock times in whatever zone Ruby is configured for, so `RUBY_TZ=America/Los_Angeles` moves every
+    # instant three hours and nothing else.
+    tz = schedule.TZ
+    brief_at = datetime(*MONDAY, 8, 0, tzinfo=tz)            # the weekday brief slot (08:00 wall clock)
+    digest_at = datetime(*MONDAY, 21, 0, tzinfo=tz)          # evening, when the shadow digest would be composed
 
     (data / "collectors.json").write_text(json.dumps(
         {"schema": "ruby-collectors/v1", "timeouts_s": {"default": 2},
@@ -154,7 +157,7 @@ def main() -> int:
     (data / "router.json").write_text(json.dumps({"schema": "ruby-router/v1", "model": MODEL}))
     (data / "judge.json").write_text(json.dumps({"max_silence_h": 12}))
 
-    setup_at = datetime(2026, 11, 22, 12, 0, tzinfo=ET)
+    setup_at = datetime(2026, 11, 22, 12, 0, tzinfo=tz)      # the day before, on the same clock
     paths.install_config(data, now=setup_at)                     # what a fresh `rubyctl.py install` writes
     rhythm.set_mode(data, "shadow", by="demo", now=setup_at)    # `rubyctl.py rhythm set-mode shadow`
 
@@ -170,13 +173,13 @@ def main() -> int:
                                  clock=clock.monotonic, sleep=clock.sleep)
     sender = NoSend()
     records = synthetic_records(base)
-    rec = tick.run(now=BRIEF_AT, collectors=fake_collectors(records, base), judge_router=judge_router,
+    rec = tick.run(now=brief_at, collectors=fake_collectors(records, base), judge_router=judge_router,
                    clock=clock.monotonic, transport=sender)
 
     cfg = paths.load_config(data)
     print("Ruby synthetic morning-brief demo (offline, practice mode)")
     print(f"mode: {cfg['mode']} (set by {cfg['mode_set_by']}); rhythm: {rhythm.load_config(data)['mode']}")
-    print(f"tick at {BRIEF_AT.isoformat()}: decision={rec.get('decision')} "
+    print(f"tick at {brief_at.isoformat()}: decision={rec.get('decision')} "
           f"rhythm_slot={rec.get('rhythm_slot')} rhythm_outcome={rec.get('rhythm_outcome')}")
 
     conn = store.open_store(data)
@@ -193,7 +196,7 @@ def main() -> int:
         print("--- prepared brief (stored, not sent) ---")
         print(row["text"] or "(no text)")
         print("--- shadow digest preview (composed, not sent) ---")
-        plan = digest.compose(conn, DIGEST_AT, digest.load_config(data))
+        plan = digest.compose(conn, digest_at, digest.load_config(data))
         for item in plan["items"]:
             print(f"{item[0]}: {item[4]}")
         if not plan["items"]:

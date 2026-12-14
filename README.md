@@ -16,8 +16,10 @@ Release: [v0.1.0-beta.2](https://github.com/AtlasOmnia/ruby-for-hermes/releases/
 - [Host requirements](#where-can-i-run-ruby) · [Connect Telegram or iMessage](#connect-your-phone)
 - Tested: the offline, synthetic test suites and the practice-mode commands in [docs/QUICKSTART.md](docs/QUICKSTART.md),
   run against a disposable Hermes home. Real accounts, real models and real messaging were not part of those runs.
-- Time zone: Ruby's schedule clock is fixed to `America/New_York`, regardless of the host time zone. Hours, bands and
-  job schedules are evaluated in that zone, and a different zone in the settings is refused.
+- Time zone: Ruby's schedule clock is `America/New_York` unless you set `RUBY_TZ` or write a `clock.json` in its
+  data dir (see [Set the time zone](docs/QUICKSTART.md#set-the-time-zone)). Hours, bands and job schedules are
+  evaluated in that zone; a different zone in the settings is refused. `rubyctl.py status` prints the zone it
+  resolved and where it came from.
 
 ## Try Ruby on Windows 11
 
@@ -70,7 +72,7 @@ Android, iPhone or Mac to talk to a bot hosted on a Mac. You don't need Apple Me
 
 These live setup instructions are for a **Mac host**. On Windows, use the offline preview above.
 
-Finish [Quickstart, Part B](docs/QUICKSTART.md) **through step 3** first. Keep jobs paused while you connect.
+Finish [Quickstart, Part B](docs/QUICKSTART.md) **through step 4** first. Keep jobs paused while you connect.
 **Practice mode is not a mute switch:** the evening **shadow digest** can post a summary of proposed reminders to
 Telegram even in practice mode. Keep that job paused unless you want the summary. A running chat gateway can also reply.
 
@@ -101,7 +103,7 @@ Telegram even in practice mode. Keep that job paused unless you want the summary
    in a terminal and leave it open. If one is already running, reload its settings by restarting **only that profile**
    rather than starting a second copy. Send `/help` to your bot. A reply confirms chat, not scheduled delivery.
 5. **Chat works but no reminders?** That's expected while jobs are paused. Check your model and sources, then
-   follow [Quickstart steps 4–5](docs/QUICKSTART.md) to resume only the jobs you want and separately opt into live
+   follow [Quickstart steps 5–6](docs/QUICKSTART.md) to resume only the jobs you want and separately opt into live
    reminders. Max alone never enables delivery. See [how to pause or roll back](docs/RECOVERY.md).
 
 ### iMessage: separate Mac integration required

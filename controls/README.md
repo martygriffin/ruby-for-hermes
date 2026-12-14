@@ -89,9 +89,10 @@ Try Ruby and this page first with nothing sent on your behalf. These steps touch
    changes Ruby's mode, permissions, sources or grants.
 
 ## Time zone
-Ruby's clock is fixed to `America/New_York` (US Eastern) in this release. Every time on this page (Max support hours,
-quiet hours, boosts "until 22:00", Stop for today) is an Eastern wall-clock time, whatever the Mac's own zone is, and
-Ruby refuses a settings document with any other `hours.timezone` (`invalid:hours_timezone`).
+Every time on this page (Max support hours, quiet hours, boosts "until 22:00", Stop for today) is a wall-clock time on
+Ruby's runtime clock — `America/New_York` unless the operator set `RUBY_TZ` or wrote `clock.json` in Ruby's data dir
+(`rubyctl.py status` prints it). Ruby refuses a settings document with any other `hours.timezone`
+(`invalid:hours_timezone`), so re-save the page after changing the clock.
 
 ## Tests
 All suites use synthetic data only and run offline (`RUBY_NO_NETWORK=1`).

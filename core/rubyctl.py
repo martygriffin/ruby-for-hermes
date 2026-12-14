@@ -392,6 +392,16 @@ def mode_line(data: Path) -> str:
             f"{cfg.get('mode_set_at') or '-'})")
 
 
+def clock_report() -> str:
+    """Ruby's resolved runtime clock and where it came from (``RUBY_TZ``, ``clock.json`` or the default). Read-only;
+    never raises, so an unusable setting shows up here instead of stopping ``status``."""
+    try:
+        from ruby import clock as rclock
+        return f"clock {rclock.RUNTIME_TZ} (from {rclock.SOURCE_DETAIL})"
+    except Exception as exc:  # noqa: BLE001 — a diagnostic must never break status
+        return f"clock invalid: {exc}"
+
+
 def _install_mode_plan(data: Path, shadow: bool, live: bool = False) -> str:
     from ruby import paths as rpaths
 
@@ -1940,6 +1950,8 @@ def main() -> int:
         if not P["manifest"].exists():
             print("not installed")
             return 0 if a.cmd == "status" else 1
+        if a.cmd == "status":
+            print(clock_report())          # which zone every hour, band and job is evaluated in, and why
         rc = verify_installed(home)
         if a.cmd == "status":
             print(budgets_report(data))

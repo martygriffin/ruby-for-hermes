@@ -19,8 +19,9 @@ Real Ruby code, unchanged:
 
 - `paths.install_config`: the practice-mode `config.json` a fresh `rubyctl.py install` writes;
 - `rhythm.set_mode`: the same switch as `rubyctl.py rhythm set-mode shadow`;
-- `tick.run`: one full tick at Monday 08:00 (`America/New_York`), including the snapshot, the regular interrupt
-  judgment, the Daily Rhythm brief, the lane validator and the SQLite store;
+- `tick.run`: one full tick at Monday 08:00 on Ruby's runtime clock (`America/New_York` unless `RUBY_TZ` says
+  otherwise), including the snapshot, the regular interrupt judgment, the Daily Rhythm brief, the lane validator
+  and the SQLite store;
 - `router.Router`: the local-model client, with its readiness polls and JSON-schema checks;
 - `digest.compose`: the evening shadow digest that lists what Ruby would have sent.
 

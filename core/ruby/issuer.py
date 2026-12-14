@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from . import clock as _clock
 from . import store
 from .hands import authority
 
@@ -53,7 +54,7 @@ def issue(conn, root: Path, doc: dict, *, source: dict, now: datetime, queue: st
     src = valid_source(source)
     if src is None:
         raise IssueError("no_grant_source")
-    expires = authority.plan_grant_expiry(now) if plan else now + authority.GRANT_TTL
+    expires = authority.plan_grant_expiry(now, tz=_clock.RUNTIME_TZ) if plan else now + authority.GRANT_TTL
     try:
         grant = authority.build_grant(request_id=doc["request_id"], action_type=doc["action_type"],
                                       params=doc["params"], source=src, now=now, expires_at=expires)

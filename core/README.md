@@ -78,13 +78,21 @@ treated as a deny term so it never appears in a learned pattern.
 Cron grid (created paused): `[ruby] Tick` `*/30 * * * *`, `[ruby] Digest`, `[ruby] Dream`, all no-agent, local
 delivery, `catch_up=false`; `ruby/schedule.py` decides the band, so missed fires are never replayed.
 
-## Time zone (fixed in this beta)
+## Time zone
 
-Ruby's clock is fixed to **`America/New_York`** (US Eastern, DST-aware) in this release, whatever the Mac's own time
-zone is. Bands, quiet hours, Max support hours, the Day Driver windows, the hands executor's daily grants and every
-job's schedule (`jobs/jobs.json` passes `timezone` to each job) are evaluated in that zone, and Controls v4 refuses an
-`hours.timezone` other than it (`invalid:hours_timezone`). Outside US Eastern, enter times as Eastern times or keep
-Ruby in practice mode. Other zones are not supported yet.
+Ruby evaluates every band, quiet hour, Max support hour, Day Driver window, the hands executor's daily grants and
+every job's schedule (`jobs/jobs.json` passes `timezone` to each job) on **one runtime clock**, and that clock is
+configurable (`ruby/clock.py`):
+
+1. `RUBY_TZ` — an IANA zone name in the environment of the process that runs Ruby's jobs;
+2. `<ruby data dir>/clock.json` — `{"timezone": "America/Los_Angeles"}`;
+3. the unchanged default, **`America/New_York`**.
+
+`rubyctl.py status` prints the resolved zone and where it came from. An unknown zone, or a `clock.json` that cannot be
+read or has no `timezone`, is refused at startup with `invalid:clock_timezone`: Ruby does not guess a clock. Only the
+zone moves — every band, slot and quiet literal is a wall-clock value, so `08:00` is still the morning brief — and
+Controls v4 still refuses an `hours.timezone` other than the resolved one (`invalid:hours_timezone`), so re-save the
+settings after changing the clock.
 
 ## Setup: Notes (optional)
 

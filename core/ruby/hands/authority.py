@@ -47,7 +47,10 @@ CLOCK_SKEW = timedelta(seconds=300)
 MAX_GRANT_BYTES = 4096
 MAX_GRANT_FILES = 512
 HOLD, STOP = "HOLD", "STOP"
-LOCAL_TZ = "America/New_York"   # plan grants never outlive the local day (same zone as ruby.schedule)
+LOCAL_TZ = "America/New_York"   # plan grants never outlive the local day. This module is copied into the agent-free
+                               # ``ruby-hands`` profile with no Ruby sources, so it cannot import ``ruby.clock``: Ruby
+                               # passes its resolved clock (``issuer`` / ``reschedule``) and this is only the fallback
+                               # for a standalone copy (the same zone ``ruby.clock`` defaults to).
 
 INTERNAL_SOURCES = frozenset({"todoist", "calendar", "reminders", "weather", "travel", "almanac", "dayplan",
                               "user"})
@@ -119,16 +122,17 @@ def taint_of(sources) -> str:
 
 # ---------- issuing (Ruby side; agent-free callers only) ----------
 
-def _local_tz():
+def _local_tz(tz: str | None = None):
     from zoneinfo import ZoneInfo
-    return ZoneInfo(LOCAL_TZ)
+    return ZoneInfo(tz or LOCAL_TZ)
 
 
-def plan_grant_expiry(now: datetime) -> datetime:
-    """A plan grant expires at min(now + 2 h, the next local midnight)."""
-    tz = _local_tz()
-    local = now.astimezone(tz)
-    midnight = datetime.combine(local.date() + timedelta(days=1), time(0, 0), tzinfo=tz)
+def plan_grant_expiry(now: datetime, *, tz: str | None = None) -> datetime:
+    """A plan grant expires at min(now + 2 h, the next local midnight). ``tz`` is Ruby's resolved clock zone
+    (``ruby.clock.RUNTIME_TZ``); omitted, a standalone caller gets :data:`LOCAL_TZ`."""
+    tzinfo = _local_tz(tz)
+    local = now.astimezone(tzinfo)
+    midnight = datetime.combine(local.date() + timedelta(days=1), time(0, 0), tzinfo=tzinfo)
     return min(now + GRANT_TTL, midnight)
 
 

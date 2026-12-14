@@ -74,7 +74,8 @@ sends no telemetry or analytics. Ruby Controls makes no network request of its o
 
 ## Known limitations
 
-- The schedule clock is fixed to `America/New_York` in this beta.
+- The schedule clock is `America/New_York` unless the operator sets `RUBY_TZ` or writes `clock.json` in Ruby's
+  data dir. The zone only decides which wall clock the same bands and times are read in.
 - The model client checks that the router is idle before each request; another client can still load a different
   model between that check and the request (a one-round-trip window, documented in `core/ruby/router.py`).
 - When session scanning is enabled (`scan.json`), Ruby reads the sessions of the other Hermes profiles you list,

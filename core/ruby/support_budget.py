@@ -12,7 +12,7 @@ Contract: ``docs/design/controls-contract-v2.md`` (``ruby-controls/v2``; v1 stay
   installed S17 budget) and applied as a ``min`` to the boost at runtime, so no level and no boost can exceed it.
 - Daily Max hours (``ruby-controls/v3``, design decision 2026-12-04): an explicit, previewed and digest-bound
   ``support_schedule = {level: "max", start: "HH:MM", end: "HH:MM"}`` turns the same Max budget on every local day
-  between ``start`` and ``end`` (America/New_York wall clock, DST-safe). It must sit inside
+  between ``start`` and ``end`` (Ruby's runtime clock wall clock, DST-safe). It must sit inside
   :data:`SCHEDULE_ALLOWED` (08:00-22:00): it never reaches quiet hours. Same caps as a boost, no permission change;
   HOLD suspends it, an active override supersedes it, a STOP voids it for the rest of that local day.
 - One aggregate budget: unsolicited texts (interrupt offers, Day Driver pings, rhythm, digest items, ``reset``),
@@ -30,6 +30,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from .schedule import to_local, to_utc
+from . import clock as _clock
 from . import hours as _h
 
 SCHEMA = "ruby-support-budget/v1"
@@ -183,8 +184,8 @@ def validate_schedule(sched) -> dict | None:
 
 
 def _at(day, hhmm: str) -> datetime:
-    """The aware instant at local wall time ``hhmm`` on local date ``day`` (America/New_York; 08:00-22:00 never falls
-    in a DST gap or fold there, transitions are at 02:00)."""
+    """The aware instant at local wall time ``hhmm`` on local date ``day`` (Ruby's runtime clock; 08:00-22:00 never
+    falls in a DST gap or fold there, transitions are at 00:00-03:00)."""
     from .schedule import TZ
     h, m = hhmm.split(":")
     return datetime(day.year, day.month, day.day, int(h), int(m), tzinfo=TZ)
@@ -233,7 +234,7 @@ def schedule_view(sched: dict | None, st: str, now: datetime) -> dict | None:
             "until": iso(e) if st == "active" else None,
             "today": {"start": iso(s), "end": iso(e)},
             "next_start": iso(schedule_next_start(sched, now)),
-            "timezone": "America/New_York", "repeats": "daily"}
+            "timezone": _clock.RUNTIME_TZ, "repeats": "daily"}
 
 
 def preview_schedule(sched: dict | None, now: datetime, *, base_level: str, base_nudges: dict) -> dict | None:
@@ -310,7 +311,7 @@ def describe() -> dict:
 
 def describe_schedule() -> dict:
     return {"allowed": list(SCHEDULE_ALLOWED), "default": dict(SCHEDULE_DEFAULT), "min_minutes": 15,
-            "states": list(SCHEDULE_STATES), "repeats": "daily", "timezone": "America/New_York"}
+            "states": list(SCHEDULE_STATES), "repeats": "daily", "timezone": _clock.RUNTIME_TZ}
 
 
 # ---------- frozen optional behavior / suppression / next check-in view (ruby-controls-behavior/v1) ----------
