@@ -63,7 +63,10 @@ treated as a deny term so it never appears in a learned pattern.
 - `ruby/` (package), `ruby_tick.py`, `ruby_digest.py`, `ruby_dream.py` (cron entries), `rubyctl.py`
   (install/upgrade/reschedule/status/verify/hold/unhold/mode/uninstall into profile `ruby`), `jobs/jobs.json`.
 - `ruby/router.py`: loopback/private-network-only llama.cpp router client (JSON-schema output, pinned sampler,
-  wait-for-busy, optional local fallback chain). No cloud fallback exists.
+  wait-for-busy, optional local fallback chain). No cloud fallback exists. `router.json` `readiness` says how the
+  endpoint announces readiness: `router` (default, llama.cpp router mode), `models` (an OpenAI-compatible server with
+  a model list but no per-model status and no `/slots`) or `none` (no probe at all — the endpoint is assumed ready and
+  only a transport error is offline).
 - `ruby/scanner.py` + `ruby/extract.py`: read-only session scan of the configured profiles (refs + extracted text
   only); `ruby/learned.py`: memory ingestion (`rubyctl.py facts list|show|forget`). Enabled by `scan.json` +
   `router.json` in the data dir.

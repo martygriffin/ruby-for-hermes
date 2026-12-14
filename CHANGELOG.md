@@ -3,6 +3,17 @@
 All notable changes to Ruby for Hermes are listed here. Releases cover both components in this repository; each
 component also keeps its own version.
 
+## Unreleased
+
+- **`readiness` for the model endpoint** (`core/ruby/router.py`, runtime version 0.18.3). `status()` used to require
+  `GET models_path` to answer a llama.cpp-router document (`{"data": [{"id", "status"}]}`), so an OpenAI-compatible
+  server with no such route (a plain llama-server on another path, LM Studio behind a proxy, a provider) read
+  `offline` forever and never sent a request. `router.json` now takes `readiness`: `"router"` (the default, unchanged),
+  `"models"` (a model list without a per-model status and without `/slots` — advertised means ready, an unreadable
+  list is not evidence of an outage) or `"none"` (no probe at all; the request is the only signal, and it can never
+  report `busy` or end as `busy_timeout`). The `state` vocabulary, `wait_ready` / `busy_timeout` semantics and every
+  default are unchanged.
+
 ## v0.1.0-beta.2
 
 - Native Windows practice preview: file locking, setup and recovery, Controls backend, and a synthetic Telegram and briefing test.

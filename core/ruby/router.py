@@ -63,6 +63,10 @@ OUTCOMES = ("ok", "busy_timeout", "offline", "timeout", "http_error", "invalid_o
 MAX_TEMPERATURE = 0.5
 MAX_TOKENS_CEILING = 4096
 MAX_RESPONSE_BYTES = 2_000_000
+# How an endpoint announces that it is ready. "router" is llama.cpp router mode (the pre-existing, default behaviour);
+# "models" and "none" exist so a plain OpenAI-compatible server — no per-model status, no /slots, or no /models route
+# at all — can reach ``ready`` instead of reading ``offline`` forever.
+READINESS = ("router", "models", "none")
 # S14.3: an offline poll (connect error, RemoteDisconnected, non-200 /models) is transient: re-poll with this bounded
 # backoff (capped by ``poll_interval_s`` and the time left) until the caller's deadline or offline grace runs out.
 OFFLINE_BACKOFF_S = (2.0, 4.0, 8.0)
@@ -88,6 +92,11 @@ DEFAULTS = {
     "allow_load_when_idle": True,
     "models_path": "/models",
     "slots_path": "/slots",
+    # Which readiness probe this endpoint answers: "router" = llama.cpp router (GET models_path with a per-model
+    # status, then slots_path) — the pre-existing behaviour; "models" = an OpenAI-compatible server that lists models
+    # but has no per-model status and no /slots (LM Studio, plain llama-server, ollama, a provider); "none" = no probe
+    # at all, the endpoint is assumed ready and only a transport error says otherwise.
+    "readiness": "router",
     "gpu_lease_path": None,
     # R7 (all optional; absent = the pre-R7 single endpoint)
     "api_key_env": None,            # NAME of a profile .env variable sent as ``Authorization: Bearer``; never a value
@@ -101,7 +110,7 @@ MAX_FALLBACKS = 4
 FALLBACK_REQUIRED = ("label", "base_url", "model")
 FALLBACK_OPTIONAL = ("aliases", "connect_timeout_s", "total_timeout_s", "poll_interval_s", "api_key_env",
                      "context_limit_tokens", "allow_load_when_idle", "shares_primary_gpu", "models_path",
-                     "slots_path", "_comment")
+                     "slots_path", "readiness", "_comment")
 _LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 # Only a Hermes provider key name may be named (never e.g. a bot token): HERMES_PROVIDER_<...>_API_KEY
 _ENV_NAME_RE = re.compile(r"^HERMES_PROVIDER_[A-Z0-9_]{1,100}_API_KEY$")
@@ -225,6 +234,8 @@ def parse_config(doc) -> dict:
     for key in ("models_path", "slots_path"):
         if not isinstance(cfg[key], str) or not cfg[key].startswith("/"):
             raise ConfigError(f"{key} must be an absolute path")
+    if cfg["readiness"] not in READINESS:
+        raise ConfigError(f"readiness must be one of {READINESS}: {cfg['readiness']!r}")
     if cfg["api_key_env"] is not None and (not isinstance(cfg["api_key_env"], str)
                                            or not _ENV_NAME_RE.fullmatch(cfg["api_key_env"])):
         raise ConfigError("api_key_env must be a provider key NAME (HERMES_PROVIDER_..._API_KEY) or null")
@@ -572,11 +583,32 @@ class Router:
                           min(self.cfg["connect_timeout_s"] * 2, self.cfg["total_timeout_s"]))
 
     def status(self) -> dict:
-        """One poll. ``state``: ready | busy | gpu_lease | other_model | loading | idle | missing | offline."""
+        """One poll. ``state``: ready | busy | gpu_lease | other_model | loading | idle | missing | offline.
+
+        ``readiness`` picks the probe, because not every OpenAI-compatible server answers ``GET models_path`` the way
+        llama.cpp's router does:
+
+        * ``"router"`` (default, unchanged): ``GET models_path`` must answer 200 with ``{"data": [{"id", "status"}]}``;
+          a per-model status decides loaded / loading / unloaded, ``slots_path`` says whether our model is busy.
+        * ``"models"``: the same list without a per-model status and without ``/slots`` — the configured model being
+          advertised is enough to be ``ready``; a readable list that does not name it is ``missing``; a list the server
+          does not answer at all (404, an error page, a provider's own error) cannot be verified, so the endpoint is
+          treated as ``ready`` rather than ``offline`` forever.
+        * ``"none"``: no probe at all. The endpoint is assumed ``ready``; a transport error on the request itself is
+          the only offline signal. This is the one mode that can never report ``busy`` (or ``busy_timeout``), and it
+          ignores the local GPU lease, since an endpoint with no status API is not a shared local GPU server.
+        """
+        readiness = self.cfg["readiness"]
+        if readiness == "none":
+            return {"state": "ready"}
         try:
             code, doc = self._get(self.cfg["models_path"])
         except OSError:
             return {"state": "offline", "error": "connect"}
+        if readiness == "models":
+            if self.gpu_lease():
+                return {"state": "gpu_lease"}
+            return self._status_models(code, doc)
         if code != 200 or not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
             return {"state": "offline", "error": f"models_http_{code}"}
         entries = [e for e in doc["data"] if isinstance(e, dict) and isinstance(e.get("id"), str)]
@@ -605,6 +637,20 @@ class Router:
         if others_active:
             return {"state": "other_model"}
         return {"state": "ready"} if self.cfg["allow_load_when_idle"] else {"state": "idle"}
+
+    def _status_models(self, code, doc) -> dict:
+        """``readiness: "models"`` — an OpenAI-compatible server's model list, without llama.cpp router semantics.
+
+        Advertised is loaded, and the request decides the rest (the server queues or refuses it); a list that names
+        another model and not ours is ``missing``; a list we cannot read at all is not evidence that the server is
+        down, so it is not reported as ``offline``.
+        """
+        if code != 200 or not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
+            return {"state": "ready"}
+        entries = [e for e in doc["data"] if isinstance(e, dict) and isinstance(e.get("id"), str)]
+        if not any(e["id"] in self.names for e in entries):
+            return {"state": "missing"} if entries else {"state": "ready"}
+        return {"state": "ready"}
 
     def _slots_busy(self, mine: list[dict]) -> bool:
         try:

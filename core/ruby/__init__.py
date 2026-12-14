@@ -27,4 +27,4 @@ S15a Daily Rhythm (``ruby.rhythm``): morning brief / midday delta / early wrap a
 own budget, cooldown dedupe with interrupts, per-slot feedback + auto-mute; ships ``rhythm.mode = "off"``.
 """
 
-__version__ = "0.18.2"
+__version__ = "0.18.3"
